@@ -48,11 +48,13 @@ export function saveRing(history: readonly string[]): void {
  * per-session list, and "already anywhere in the ring" when the cross-session
  * ring is on (that list outlives the session, so a prompt may come back).
  *
+ * A node that yields no prompt text is passed as null and stays unmarked, so it
+ * is retried on the next update.
  * @param params - the message batch, the seen-seq set, the list, and the mode.
  * @returns whether anything was appended.
  */
 export function foldHistory(params: {
-  readonly messages: readonly PromptMessage[]
+  readonly messages: readonly (PromptMessage | null)[]
   readonly seen: Set<number>
   readonly history: string[]
   readonly globalOn: boolean
@@ -60,6 +62,9 @@ export function foldHistory(params: {
   const { messages, seen, history, globalOn } = params
   let appended = false
   for (const message of messages) {
+    // A null slot is a node whose text has not landed yet: leave it unmarked so
+    // the next update retries it instead of dropping the prompt for good.
+    if (message === null) continue
     if (seen.has(message.seq)) continue
     seen.add(message.seq)
     if (message.text === null) continue

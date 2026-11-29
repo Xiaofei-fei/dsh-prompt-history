@@ -171,12 +171,15 @@ export function useCompletion(input: CompletionInput): CompletionControls {
       const controller = new AbortController()
       abortRef.current = controller
       void getActiveBridge()?.fetch(context, { draft, signal: controller.signal }).then((suffix) => {
-        if (controller.signal.aborted) return
-        abortRef.current = null
-        pendingDraftRef.current = null
-        // Remember an empty answer too: without it every scroll or caret move
-        // would re-ask for a draft the model already declined.
+        // Release the slot first, and only when it is still ours: a newer request
+        // may already have replaced the controller while this one was in flight.
+        if (abortRef.current === controller) abortRef.current = null
+        if (pendingDraftRef.current === draft) pendingDraftRef.current = null
+        // Remember the answer even when the request was cancelled: a caret move or
+        // a scroll aborts it mid-flight, and an uncached draft was asked again on
+        // the next sync — once per keystroke in a session that keeps re-syncing.
         remember(cacheRef.current, `${sessionId}:${draft}`, suffix)
+        if (controller.signal.aborted) return
         if (suffix === '') return
         // The user may have typed on while the model was thinking.
         if (liveRef.current.draft !== draft) return

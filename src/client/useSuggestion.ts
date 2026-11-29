@@ -91,6 +91,13 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
   const pendingRef = useRef(false)
   /** Empty model answers already retried for the current context. */
   const emptyAnswersRef = useRef(0)
+  /**
+   * Resume the chain, but only while it waits on a transcript that is not
+   * readable yet (a fresh session); null once a model call is on its way.
+   */
+  const retryRef = useRef<(() => void) | null>(null)
+  /** The context that already went through a model call (asked at most once). */
+  const askedContextRef = useRef<string | null>(null)
 
   /** Stop any scheduled or in-flight prediction and drop the overlay. */
   const clear = useCallback((): void => {
@@ -101,6 +108,8 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
     abortRef.current?.abort()
     abortRef.current = null
     pendingRef.current = false
+    retryRef.current = null
+    askedContextRef.current = null
     hideSuggestion()
   }, [])
 
@@ -110,6 +119,17 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
     const live = liveRef.current
     if (live.draft !== '' || live.phase !== 'plain' || live.removed) { clear(); return }
     if (pendingRef.current || suggestionVisible()) return
+    // The empty-context retry loop is for a transcript that is not readable yet.
+    // A readable context that already went through a model call is not asked
+    // again: a focus event, a scroll or another streamed chunk used to spend a
+    // whole prediction request on the very same context.
+    let current = ''
+    try {
+      current = buildContext()
+    } catch {
+      current = ''
+    }
+    if (current.trim() !== '' && askedContextRef.current === current) return
     const bridge = getActiveBridge()
     if (bridge === null) return
     const host = editorHost()
@@ -141,19 +161,26 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
         // prediction on screen while waiting for rows to render.
         hideSuggestion()
         attempts += 1
-        if (attempts < EMPTY_CONTEXT_RETRIES) timerRef.current = window.setTimeout(attempt, EMPTY_CONTEXT_INTERVAL_MS)
-        else pendingRef.current = false
+        if (attempts < EMPTY_CONTEXT_RETRIES) {
+          retryRef.current = attempt
+          timerRef.current = window.setTimeout(attempt, EMPTY_CONTEXT_INTERVAL_MS)
+        } else pendingRef.current = false
         return
       }
+      retryRef.current = null
       if (dismissedContextRef.current === context) { pendingRef.current = false; return }
       const key = `${input.sessionId}:${context.slice(-600)}`
       if (cachedRef.current?.key !== key) emptyAnswersRef.current = 0
       const cached = cachedRef.current
       if (cached !== null && cached.key === key) {
         pendingRef.current = false
+        askedContextRef.current = context
         if (cached.text !== '') showSuggestion(cached.text, T('suggest.accept'), host)
         return
       }
+      // From here on this context is answered (even with ''): nothing re-arms it
+      // until the conversation actually moves on.
+      askedContextRef.current = context
       // Tell the user something is happening; the prediction replaces this line.
       showPending(T('suggest.pending'), host)
       void bridge.fetch(context, { signal: controller.signal }).then((text) => {
@@ -167,9 +194,13 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
         // retries are allowed per context before giving up on it.
         if (text === '') {
           hideSuggestion()
+          // A settled silent retry: the streamed answer is usually still
+          // arriving, and an immediate re-ask fired straight back into the model.
           if (emptyAnswersRef.current < EMPTY_ANSWER_RETRIES) {
             emptyAnswersRef.current += 1
-            attempt()
+            if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+            retryRef.current = attempt
+            timerRef.current = window.setTimeout(attempt, SETTLE_MS)
           }
           return
         }
@@ -249,8 +280,12 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
     card.addEventListener('input', onEdit, true)
     card.addEventListener('paste', onEdit, true)
     const scrollport = document.querySelector('[data-conversation-scroll]') ?? document.body
-    const observer = new MutationObserver(() => { request() })
-    observer.observe(scrollport, { childList: true, subtree: true, characterData: true })
+    // The transcript mutates on every streamed token. Re-requesting a whole
+    // prediction from this callback kept model calls and DOM reads running while
+    // an answer was still streaming; only a chain that is actually waiting for a
+    // readable transcript is woken from here.
+    const observer = new MutationObserver(() => { retryRef.current?.() })
+    observer.observe(scrollport, { childList: true, subtree: true })
     return () => {
       card.removeEventListener('focusin', onFocusIn)
       card.removeEventListener('beforeinput', onEdit, true)

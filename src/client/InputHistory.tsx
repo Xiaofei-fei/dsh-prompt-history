@@ -34,7 +34,7 @@
  * (Shift+Up still extends selection), no IME composition, machine not
  * adjudicating/submitting, session not removed.
  */
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, useState } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore, useState } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the ui-conversation SlotMap merge (the input.right entry) and the
 // session standard kit members (useInput/inputActions).
@@ -42,7 +42,6 @@ import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: the ui-session merge (useSession/sessionId) on DSH >= 0.2 layouts.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { getPrefs, subscribePrefs } from './prefs.ts'
-import { promptMessage, type PromptMessage } from './nodes.ts'
 import {
   COMPOSER_CARD, editorFocused, editorHost, editorSelectedText, editorSelectionOffsets,
   focusEditor, isEditorTarget, setEditorCaret,
@@ -116,10 +115,9 @@ export function InputHistory(props: InputHistoryProps) {
   // an array). rawNodesOf + promptMessage normalize them to {kind, seq, text},
   // so nothing non-iterable or mis-shaped reaches the history or the directory.
   const rawNodes = (nodesHook?.((s: ChatLike) => rawNodesOf(s)) as readonly unknown[] | undefined) ?? []
-  const messages = useMemo(
-    () => rawNodes.map(promptMessage).filter((m): m is PromptMessage => m !== null),
-    [rawNodes],
-  )
+  // Only the length is needed up here; the nodes themselves are normalized in
+  // the history effect, for the unseen tail only.
+  const messagesLength = rawNodes.length
   const removed = sessionHook?.((s) => s.removed) as boolean | undefined ?? false
 
   /** Submitted prompt texts, oldest → newest (per session; append-only). */
@@ -133,7 +131,7 @@ export function InputHistory(props: InputHistoryProps) {
   const prefs = useSyncExternalStore(subscribePrefs, getPrefs)
 
   // Prediction lifecycle (cache, dismissal, debounce, pending line, accept).
-  const suggestion = useSuggestion({ sessionId, liveRef, draft, phase, messagesLength: messages.length })
+  const suggestion = useSuggestion({ sessionId, liveRef, draft, phase, messagesLength })
   // History-completion ghost (suffix of a past prompt after the caret).
   const completion = useCompletion({ sessionId, liveRef, historyRef, draft })
   // Clipboard: right-click paste, copy modes, selection toolbar, quote.
@@ -141,7 +139,7 @@ export function InputHistory(props: InputHistoryProps) {
   // Browsing (↑/↓ with prefix search) and Ctrl+R reverse search.
   const browsing = useBrowse({ liveRef, historyRef, browseRef, searchRef })
   // History: seed/reset/fold the prompt list from the session's own messages.
-  useHistory({ sessionId, messages, historyRef, seenRef, browseRef, searchRef })
+  useHistory({ sessionId, rawNodes, historyRef, seenRef, browseRef, searchRef })
   liveRef.current = { draft, phase, removed, inputActions }
 
   // ---- prompt completion (Codex/fish-style type-ahead) ----
