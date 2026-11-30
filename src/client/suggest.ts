@@ -356,7 +356,15 @@ function condense(text: string): string {
  * @returns the context tail, or '' when the conversation is not readable.
  */
 export function buildContext(): string {
-  const rows = [...document.querySelectorAll<HTMLElement>('[data-chat-anchor-key]')].slice(-MAX_ROWS)
+  // Collect newest-first and stop once MAX_ROWS are in hand: this runs on every
+  // keystroke pause, and a long conversation carries thousands of anchor rows —
+  // materializing all of them just to keep the last twelve was the expensive half.
+  const all = document.querySelectorAll<HTMLElement>('[data-chat-anchor-key]')
+  const rows: HTMLElement[] = []
+  for (let i = all.length - 1; i >= 0 && rows.length < MAX_ROWS; i -= 1) {
+    const row = all[i]
+    if (row !== undefined) rows.unshift(row)
+  }
   const parts: string[] = []
   for (const row of rows) {
     const kind = row.getAttribute('data-chat-flow-kind')
