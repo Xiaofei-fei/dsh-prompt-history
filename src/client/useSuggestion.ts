@@ -216,6 +216,10 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
   const requestNow = useCallback((): void => {
     dismissedContextRef.current = null
     pendingRef.current = false
+    // A manual prediction must not be mistaken for the automatic one that
+    // already spent a call on this context: forget the asked marker so the
+    // shortcut re-asks for the very same transcript.
+    askedContextRef.current = null
     hideSuggestion()
     request()
   }, [request])
@@ -281,16 +285,24 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
     card.addEventListener('paste', onEdit, true)
     const scrollport = document.querySelector('[data-conversation-scroll]') ?? document.body
     // The transcript mutates on every streamed token. Re-requesting a whole
-    // prediction from this callback kept model calls and DOM reads running while
-    // an answer was still streaming; only a chain that is actually waiting for a
-    // readable transcript is woken from here.
-    const observer = new MutationObserver(() => { retryRef.current?.() })
-    observer.observe(scrollport, { childList: true, subtree: true })
+    // prediction straight from this callback kept model calls and DOM reads
+    // running while an answer was still streaming. Instead: wake a chain that is
+    // waiting for a readable transcript immediately, and ask once after the
+    // stream settles — the end of a turn is usually a characterData update, so
+    // dropping characterData entirely also dropped the post-turn prediction.
+    let settle: number | null = null
+    const observer = new MutationObserver(() => {
+      retryRef.current?.()
+      if (settle !== null) window.clearTimeout(settle)
+      settle = window.setTimeout(() => { settle = null; request() }, SETTLE_MS)
+    })
+    observer.observe(scrollport, { childList: true, subtree: true, characterData: true })
     return () => {
       card.removeEventListener('focusin', onFocusIn)
       card.removeEventListener('beforeinput', onEdit, true)
       card.removeEventListener('input', onEdit, true)
       card.removeEventListener('paste', onEdit, true)
+      if (settle !== null) window.clearTimeout(settle)
       observer.disconnect()
     }
   }, [request, clear])

@@ -175,10 +175,13 @@ export function useCompletion(input: CompletionInput): CompletionControls {
         // may already have replaced the controller while this one was in flight.
         if (abortRef.current === controller) abortRef.current = null
         if (pendingDraftRef.current === draft) pendingDraftRef.current = null
-        // Remember the answer even when the request was cancelled: a caret move or
-        // a scroll aborts it mid-flight, and an uncached draft was asked again on
-        // the next sync — once per keystroke in a session that keeps re-syncing.
-        remember(cacheRef.current, `${sessionId}:${draft}`, suffix)
+        // A cancelled request is not an answer: caching its empty result would
+        // record "the model declined this draft" and suppress the ghost for good
+        // after a caret move. Remember settled answers (and a late non-empty one,
+        // which is still useful), never an aborted empty one.
+        if (!controller.signal.aborted || suffix !== '') {
+          remember(cacheRef.current, `${sessionId}:${draft}`, suffix)
+        }
         if (controller.signal.aborted) return
         if (suffix === '') return
         // The user may have typed on while the model was thinking.
