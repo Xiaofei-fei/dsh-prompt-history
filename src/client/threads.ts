@@ -72,6 +72,8 @@ interface SessionsLike {
   /** `origin: 'side'` records the child as a side conversation of the source. */
   fork(opts: { sessionId: string; origin?: 'side' }): Promise<string>
   retain(target: string, options: { source: string }): SessionReferenceLike
+  /** Host-authoritative list refresh; a child created outside the manager lands in it. */
+  refresh(): Promise<void>
 }
 
 /** The official `sidechat` host face (`@Remote('fork')`), once mounted. */
@@ -121,13 +123,18 @@ class ThreadStore {
   }
 
   /**
-   * Fork a side conversation of the source through the official `sidechat`
-   * service: it cuts from the latest stored event (a running turn included),
-   * numbers the title, drops the inherited queue and records the child on its
-   * source. The service is optional — a host without it falls back to
-   * `sessions.fork` with `origin: 'side'` (still a side conversation: hidden
-   * from the session list, breadcrumb back to the source), and a host too old
-   * for that flag falls back to an ordinary fork.
+   * Fork a side conversation of the source: hidden from the session list, its
+   * breadcrumb leading back to the source.
+   *
+   * The first choice is `sessions.fork` with `origin: 'side'`: it goes through
+   * the client's own session manager, which records the child at once, so the
+   * panel's conversation binding renders it exactly like the old ordinary fork
+   * did. The official `sidechat` service cuts from a running turn and numbers
+   * titles, but creates the child outside the manager — a retained child the
+   * manager has never heard of opens as a blank Session and the conversation
+   * view shows nothing (the turn runs on the Host while the panel stays
+   * empty), so that path is the fallback and follows its fork with a list
+   * refresh. A host too old for `origin` falls back to an ordinary fork.
    * @param sourceSessionId - the conversation to fork from.
    * @param label - the localized title prefix.
    * @returns the child session id.
@@ -135,6 +142,11 @@ class ThreadStore {
   private async forkSide(sourceSessionId: string, label: string): Promise<string> {
     const sessions = this.sessions()
     if (sessions === undefined) throw new Error('sessions service unavailable')
+    try {
+      return await sessions.fork({ sessionId: sourceSessionId, origin: 'side' })
+    } catch (error) {
+      console.warn('[dsh-prompt-history] side-origin fork unavailable, trying the sidechat service:', error)
+    }
     const sidechat = rootContextOrNull()?.get('remote.sidechat') as SidechatLike | undefined
     if (typeof sidechat?.fork === 'function') {
       try {
@@ -146,17 +158,16 @@ class ThreadStore {
         const value = raw !== undefined && typeof raw === 'object' && 'ok' in raw
           ? (raw.ok ? raw.value : undefined)
           : raw
-        if (typeof value?.sessionId === 'string') return value.sessionId
+        if (typeof value?.sessionId === 'string') {
+          // Let the manager learn the child before retain() opens it.
+          try { await sessions.refresh() } catch { /* retain below still opens it */ }
+          return value.sessionId
+        }
       } catch (error) {
-        console.warn('[dsh-prompt-history] sidechat.fork unavailable, falling back:', error)
+        console.warn('[dsh-prompt-history] sidechat.fork unavailable, falling back to an ordinary fork:', error)
       }
     }
-    try {
-      return await sessions.fork({ sessionId: sourceSessionId, origin: 'side' })
-    } catch (error) {
-      console.warn('[dsh-prompt-history] side-origin fork unavailable, falling back:', error)
-      return sessions.fork({ sessionId: sourceSessionId })
-    }
+    return sessions.fork({ sessionId: sourceSessionId })
   }
 
   /** Current threads (stable array identity between changes). */
