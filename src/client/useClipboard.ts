@@ -72,7 +72,7 @@ function stopForeignWatch(): void {
 function watchForeignToolbar(): void {
   if (foreignWatch !== null) return
   foreignWatch = new MutationObserver(() => {
-    if (!getPrefs().quoteYield || document.querySelector('.dsh-ph-toolbar') === null) {
+    if (!getPrefs().quoteYield || getPrefs().quoteReplace || document.querySelector('.dsh-ph-toolbar') === null) {
       stopForeignWatch()
       return
     }
@@ -352,7 +352,9 @@ export function useClipboard(input: ClipboardInput): void {
           // (official text-interaction surface or a `.dshq-actions` bar); two
           // toolbars stacked on one selection is worse than either, so ours
           // stands down when that pref is on.
-          if (getPrefs().quoteYield && foreignToolbarPresent()) {
+          // Replace mode keeps ours and hides the official menu instead (the
+          // body flag set in showSelectionToolbar), so the yield checks step aside.
+          if (getPrefs().quoteYield && !getPrefs().quoteReplace && foreignToolbarPresent()) {
             hideSelectionToolbar()
             return
           }
@@ -370,7 +372,7 @@ export function useClipboard(input: ClipboardInput): void {
               : undefined
             showSelectionToolbar(rect, quoteSelection, askInSideChat)
             // Coverage for an interaction that activates after this timer.
-            if (getPrefs().quoteYield) watchForeignToolbar()
+            if (getPrefs().quoteYield && !getPrefs().quoteReplace) watchForeignToolbar()
           }
         }
       }, 150)
