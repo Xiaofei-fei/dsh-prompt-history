@@ -105,15 +105,34 @@ const NEXT_SYSTEM = [
  * Instruction for finishing an in-progress message.
  *
  * The continuation must be *only* the missing tail: the composer appends it at
- * the caret, so repeating the draft would duplicate what the user already wrote.
+ * the caret, so repeating the draft would duplicate what the user already
+ * wrote. And it must be the user's tail, not the assistant's answer: handed
+ * the conversation plus a half-written question, the model closed the question
+ * mark and answered it ("？是的，MODE 是环境变量…").
  */
 const CONTINUE_SYSTEM = [
-  "You complete the user's half-written message in a coding-assistant conversation.",
+  "You continue the user's half-written message in a coding-assistant conversation — you are the user, still typing; never the assistant answering.",
   'The message below ends exactly where the user stopped typing.',
-  'Reply with ONLY the text that continues it: never repeat what they already wrote, no quotes, no explanation, no code fence.',
+  "Reply with ONLY the words that continue THAT message — the user's own next words; never repeat what they already wrote, never answer it, no facts, no explanation, no quotes, no code fence.",
   'Keep their language, tone and formatting, finish the clause naturally, and stay under 120 characters.',
-  'If nothing sensible can follow, reply with nothing at all.',
+  "Never answer the question being written, never agree or disagree with it, never explain how anything works — that is the assistant's job, not the user's.",
+  'If the message is already complete, you may sharpen it (add the concrete case the user cares about); if nothing sensible follows, reply with nothing at all.',
 ].join(' ')
+
+/**
+ * Answer tells at the start of a continuation: the model closed the user's
+ * question and replied. A user never types "？是的…" after their own words.
+ */
+const ANSWER_TELL = /^(?:[？?。！!；;]\s*)?(?:是的|没错|正确|yes\b|no\b|correct\b|exactly\b|indeed\b)/i
+
+/**
+ * Whether a continuation is the assistant answering instead of the user typing.
+ * @param suffix - the sanitized continuation tail.
+ * @returns true when the tail must be dropped.
+ */
+function isAnswer(suffix: string): boolean {
+  return ANSWER_TELL.test(suffix)
+}
 
 /**
  * Instruction for prompt enhancement: turn a rough draft into a structured
@@ -194,7 +213,7 @@ function sanitizeContinuation(raw: string, draft: string): string {
   // Leading whitespace would push the ghost off the caret; punctuation is kept.
   const suffix = body.replace(/^[\s"'“”「」]+/, '').trimEnd()
   if (suffix === '' || suffix.length > MAX_CONTINUATION) return ''
-  return suffix
+  return isAnswer(suffix) ? '' : suffix
 }
 
 /**
@@ -342,10 +361,12 @@ export class PromptSuggestService extends TypertRemoteService {
     if (provider === undefined || model === undefined) return { text: '' }
 
     const system = continuing ? CONTINUE_SYSTEM : NEXT_SYSTEM
+    // The instruction sits AFTER the draft so it is what the model reads last:
+    // the transcript and the half-written question both pull toward answering.
     const prompt = continuing
       ? (context.trim() === ''
-        ? `The message the user is writing right now, cut at the cursor:\n${draft}`
-        : `${context}\n\n---\nThe message the user is writing right now, cut at the cursor:\n${draft}`)
+        ? `The user is typing the message below; the cursor is at its end:\n${draft}\n---\nWrite only the words the user types next to finish their message. Do not answer it.`
+        : `${context}\n\n---\nThe user is typing the message below; the cursor is at its end:\n${draft}\n---\nWrite only the words the user types next to finish their message. Do not answer it.`)
       : context
     /** Turn one raw answer into the shape this request asked for. */
     const finish = (raw: string): string => continuing ? sanitizeContinuation(raw, draft) : sanitize(raw, MAX_TEXT)
