@@ -86,20 +86,42 @@ interface HostDefaultModel {
 /**
  * Instruction for next-prompt prediction: one line, nothing else.
  *
- * The tone/actionability lines matter: a generic "you predict the next message"
- * produced vague filler ("继续", "运行测试看看") that the user could not have
- * written. The conversation rows already carry the user's own phrasing, so the
- * model only has to stay in it.
+ * The perspective lines matter most. The transcript ends with the assistant's
+ * message and the model answers as the assistant, so a generic "predict the
+ * next message" produced the assistant's own acknowledgement ("理解了，你要的
+ * 不是…可以，先加载…") — a paraphrase of the request, not what the user would
+ * type back. The rows carry the user's own phrasing; the model only has to
+ * stay in their seat.
  */
 const NEXT_SYSTEM = [
-  "You predict the user's next message in a coding-assistant conversation.",
-  'Reply with that message only: a single line, no quotes, no explanation, no code fence.',
-  "Write it the way the user writes: match their language, their level of detail and their tone.",
-  "Prefer a concrete, actionable instruction over a vague one, and refer to the specific file, symbol or step the conversation is about.",
-  'When the assistant just asked a question or offered options, answer that question.',
+  "You write the user's next message in a coding-assistant conversation — as the user, never as the assistant.",
+  "Reply with that message only: a single line, no quotes, no explanation, no code fence, in the user's language.",
+  "The transcript ends with the assistant's latest message; your reply is what the user types back.",
+  "Write it the way the user writes: match their language, their level of detail and their tone, and keep it short (one or two sentences at most).",
+  'When the assistant asked questions or offered choices, answer them directly with the user\'s decisions; otherwise write the next concrete instruction the user would give, referring to the specific file, symbol or step the conversation is about.',
+  'Never speak for the assistant or do the assistant\'s job: no acknowledgements, no restating what the user wants, no plans, no offers to start working, no "I will", "let me" or "understood, you want…".',
   'Never mention UI mechanics such as pressing Tab or accepting a suggestion.',
   'If the conversation suggests no clear next step, reply with nothing at all.',
 ].join(' ')
+
+/**
+ * Assistant-voice tells in a next-prompt answer: an acknowledgement followed by
+ * a paraphrase of what the user wants. The system prompt forbids them; this
+ * drops the ones that slip through, so no suggestion is the assistant's.
+ */
+const ASSISTANT_VOICE = [
+  /^(?:理解|明白|懂了|收到|了解|知道了)[了成]?[，,。：:\s]*[^。.!！?？]{0,40}你(?:要|想|希望|需要|说的是)/u,
+  /^(?:understood|got it|i understand)\b[^.!?]{0,40}\byou\b/i,
+]
+
+/**
+ * Whether a next-prompt line is the assistant speaking rather than the user.
+ * @param text - the sanitized single line.
+ * @returns true when the line must be dropped.
+ */
+function isAssistantVoice(text: string): boolean {
+  return ASSISTANT_VOICE.some((pattern) => pattern.test(text))
+}
 
 /**
  * Instruction for finishing an in-progress message.
@@ -342,13 +364,20 @@ export class PromptSuggestService extends TypertRemoteService {
     if (provider === undefined || model === undefined) return { text: '' }
 
     const system = continuing ? CONTINUE_SYSTEM : NEXT_SYSTEM
+    // The trailing line anchors the perspective where the model reads last:
+    // the transcript itself ends with the assistant, and without it the model
+    // kept answering as the assistant.
     const prompt = continuing
       ? (context.trim() === ''
         ? `The message the user is writing right now, cut at the cursor:\n${draft}`
         : `${context}\n\n---\nThe message the user is writing right now, cut at the cursor:\n${draft}`)
-      : context
+      : `${context}\n\n---\nThe transcript ends with the assistant's latest message. Write only the user's next reply, as the user.`
     /** Turn one raw answer into the shape this request asked for. */
-    const finish = (raw: string): string => continuing ? sanitizeContinuation(raw, draft) : sanitize(raw, MAX_TEXT)
+    const finish = (raw: string): string => {
+      if (continuing) return sanitizeContinuation(raw, draft)
+      const text = sanitize(raw, MAX_TEXT)
+      return isAssistantVoice(text) ? '' : text
+    }
 
     /**
      * Run one prediction call and return the raw assistant text.
