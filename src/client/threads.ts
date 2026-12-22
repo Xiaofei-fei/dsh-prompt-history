@@ -69,8 +69,14 @@ interface SessionReferenceLike {
 
 interface SessionsLike {
   create(opts?: { workspaceId?: string; cwd?: string }): Promise<string>
-  fork(opts: { sessionId: string }): Promise<string>
+  /** `origin: 'side'` records the child as a side conversation of the source. */
+  fork(opts: { sessionId: string; origin?: 'side' }): Promise<string>
   retain(target: string, options: { source: string }): SessionReferenceLike
+}
+
+/** The official `sidechat` host face (`@Remote('fork')`), once mounted. */
+interface SidechatLike {
+  fork?(request: { sessionId: string; titlePrefix?: string }): Promise<unknown>
 }
 
 interface ChatTargetLike {
@@ -112,6 +118,45 @@ class ThreadStore {
   /** The lazy `uiConversation` service, or undefined before it is provided. */
   private conversation(): UiConversationLike | undefined {
     return rootContextOrNull()?.get('uiConversation') as UiConversationLike | undefined
+  }
+
+  /**
+   * Fork a side conversation of the source through the official `sidechat`
+   * service: it cuts from the latest stored event (a running turn included),
+   * numbers the title, drops the inherited queue and records the child on its
+   * source. The service is optional — a host without it falls back to
+   * `sessions.fork` with `origin: 'side'` (still a side conversation: hidden
+   * from the session list, breadcrumb back to the source), and a host too old
+   * for that flag falls back to an ordinary fork.
+   * @param sourceSessionId - the conversation to fork from.
+   * @param label - the localized title prefix.
+   * @returns the child session id.
+   */
+  private async forkSide(sourceSessionId: string, label: string): Promise<string> {
+    const sessions = this.sessions()
+    if (sessions === undefined) throw new Error('sessions service unavailable')
+    const sidechat = rootContextOrNull()?.get('remote.sidechat') as SidechatLike | undefined
+    if (typeof sidechat?.fork === 'function') {
+      try {
+        const raw = await sidechat.fork({ sessionId: sourceSessionId, titlePrefix: label }) as
+          | { readonly sessionId?: string }
+          | { readonly ok: true; readonly value: { readonly sessionId?: string } }
+          | { readonly ok: false }
+          | undefined
+        const value = raw !== undefined && typeof raw === 'object' && 'ok' in raw
+          ? (raw.ok ? raw.value : undefined)
+          : raw
+        if (typeof value?.sessionId === 'string') return value.sessionId
+      } catch (error) {
+        console.warn('[dsh-prompt-history] sidechat.fork unavailable, falling back:', error)
+      }
+    }
+    try {
+      return await sessions.fork({ sessionId: sourceSessionId, origin: 'side' })
+    } catch (error) {
+      console.warn('[dsh-prompt-history] side-origin fork unavailable, falling back:', error)
+      return sessions.fork({ sessionId: sourceSessionId })
+    }
   }
 
   /** Current threads (stable array identity between changes). */
@@ -181,7 +226,7 @@ class ThreadStore {
     if (sessions === undefined) return null
     try {
       const sessionId = origin === 'fork' && sourceSessionId !== ''
-        ? await sessions.fork({ sessionId: sourceSessionId })
+        ? await this.forkSide(sourceSessionId, label)
         : await sessions.create({})
       const reference = sessions.retain(sessionId, { source: 'dsh-prompt-history.side-chat' })
       // Number here, not in the caller: two quick creations would both read the
