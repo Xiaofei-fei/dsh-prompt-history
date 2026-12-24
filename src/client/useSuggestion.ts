@@ -31,6 +31,8 @@ export interface ComposerActions {
 export interface LiveComposer {
   readonly draft: string
   readonly phase: string
+  /** The session's Agent is working on a turn: the prediction waits for it. */
+  readonly running: boolean
   readonly removed: boolean
   readonly inputActions: ComposerActions
 }
@@ -45,6 +47,8 @@ export interface SuggestionInput {
   readonly draft: string
   /** Current phase (effect dependency). */
   readonly phase: string
+  /** Agent running state: a prediction is asked only once the turn has ended. */
+  readonly running: boolean
   /** Conversation node count: the precondition re-runs as nodes arrive. */
   readonly messagesLength: number
 }
@@ -117,12 +121,18 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
   const request = useCallback((): void => {
     if (!getPrefs().contextSuggest) { clear(); return }
     const live = liveRef.current
-    if (live.draft !== '' || live.phase !== 'plain' || live.removed) { clear(); return }
-    if (pendingRef.current || suggestionVisible()) return
-    // The empty-context retry loop is for a transcript that is not readable yet.
-    // A readable context that already went through a model call is not asked
-    // again: a focus event, a scroll or another streamed chunk used to spend a
-    // whole prediction request on the very same context.
+    // `phase` is only the submit plane (it is back to 'plain' as soon as the
+    // Host has accepted the message, long before the answer arrives), so the
+    // Agent's running state is what really says "the turn is over". Predicting
+    // while the answer streams handed the model a transcript that held nothing
+    // but the question.
+    if (live.draft !== '' || live.phase !== 'plain' || live.running || live.removed) { clear(); return }
+    if (pendingRef.current) return
+    // A visible prediction never blocks a changed context: the answer landing
+    // after a premature (or stale) prediction must replace it. Only a context
+    // that already went through a model call is not asked again — a focus event,
+    // a scroll or another streamed chunk used to spend a whole prediction
+    // request on the very same context.
     let current = ''
     try {
       current = buildContext()
@@ -145,7 +155,7 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
     const attempt = (): void => {
       timerRef.current = null
       const now = liveRef.current
-      if (controller.signal.aborted || now.draft !== '' || now.phase !== 'plain' || now.removed) {
+      if (controller.signal.aborted || now.draft !== '' || now.phase !== 'plain' || now.running || now.removed) {
         pendingRef.current = false
         return
       }
@@ -187,7 +197,7 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
         pendingRef.current = false
         if (controller.signal.aborted) return
         const latest = liveRef.current
-        if (latest.draft !== '' || latest.phase !== 'plain' || latest.removed) return
+        if (latest.draft !== '' || latest.phase !== 'plain' || latest.running || latest.removed) return
         // An empty answer must not hide a suggestion already on screen, and must
         // not be cached: a later turn can still produce one. Reasoning models
         // occasionally spend the whole budget thinking, so a couple of silent
@@ -309,15 +319,18 @@ export function useSuggestion(input: SuggestionInput): SuggestionControls {
 
   // The composer being empty and the session idle is the precondition; the effect
   // also re-runs whenever conversation nodes arrive, which is exactly when a
-  // fresh prediction makes sense. The cache keeps this to one call per context.
+  // fresh prediction makes sense. A running turn clears instead of asking: the
+  // moment it ends (running → false) is the trigger for the post-answer
+  // prediction, which is the only one the README promises. The cache keeps this
+  // to one call per context.
   useEffect(() => {
-    if (input.draft !== '') {
+    if (input.draft !== '' || input.running) {
       clear()
       return
     }
     if (input.phase === 'plain') request()
     else clear()
-  }, [input.draft, input.phase, input.messagesLength, clear, request])
+  }, [input.draft, input.phase, input.running, input.messagesLength, clear, request])
 
   return { request, requestNow, clear, accept, visible, dismiss }
 }

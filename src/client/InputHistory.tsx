@@ -76,6 +76,8 @@ interface ChatLike {
   /** 2.0.x desktop: ordered node keys + a store whose .get(key) returns a node. */
   order?: readonly string[]
   removed?: boolean
+  /** Agent running state: a turn in progress; the prediction waits for it. */
+  running?: boolean
   hasMore?: boolean
   loadingOlder?: boolean
   openState?: string
@@ -119,6 +121,9 @@ export function InputHistory(props: InputHistoryProps) {
   // the history effect, for the unseen tail only.
   const messagesLength = rawNodes.length
   const removed = sessionHook?.((s) => s.removed) as boolean | undefined ?? false
+  // Agent running state: `phase` returns to 'plain' as soon as the Host accepts
+  // the message, so it alone cannot tell "answered" from "still streaming".
+  const running = sessionHook?.((s) => s.running) as boolean | undefined ?? false
 
   /** Submitted prompt texts, oldest → newest (per session; append-only). */
   const historyRef = useRef<string[]>([])
@@ -126,12 +131,12 @@ export function InputHistory(props: InputHistoryProps) {
   const seenRef = useRef<Set<number>>(new Set())
   const browseRef = useRef<BrowseState>(RESET_BROWSE)
   const searchRef = useRef<SearchState | null>(null)
-  const liveRef = useRef({ draft, phase, removed, inputActions })
+  const liveRef = useRef({ draft, phase, running, removed, inputActions })
   /** Settings snapshot: the leaf flags follow it. */
   const prefs = useSyncExternalStore(subscribePrefs, getPrefs)
 
   // Prediction lifecycle (cache, dismissal, debounce, pending line, accept).
-  const suggestion = useSuggestion({ sessionId, liveRef, draft, phase, messagesLength })
+  const suggestion = useSuggestion({ sessionId, liveRef, draft, phase, running, messagesLength })
   // History-completion ghost (suffix of a past prompt after the caret).
   const completion = useCompletion({ sessionId, liveRef, historyRef, draft })
   // Clipboard: right-click paste, copy modes, selection toolbar, quote.
@@ -140,7 +145,7 @@ export function InputHistory(props: InputHistoryProps) {
   const browsing = useBrowse({ liveRef, historyRef, browseRef, searchRef })
   // History: seed/reset/fold the prompt list from the session's own messages.
   useHistory({ sessionId, rawNodes, historyRef, seenRef, browseRef, searchRef })
-  liveRef.current = { draft, phase, removed, inputActions }
+  liveRef.current = { draft, phase, running, removed, inputActions }
 
   // ---- prompt completion (Codex/fish-style type-ahead) ----
   /** Draft the user dismissed the ghost on (Esc); cleared whenever it changes. */
