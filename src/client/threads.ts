@@ -123,18 +123,22 @@ class ThreadStore {
   }
 
   /**
-   * Fork a side conversation of the source: hidden from the session list, its
-   * breadcrumb leading back to the source.
+   * Fork a side conversation of the source, newest host first.
    *
-   * The first choice is `sessions.fork` with `origin: 'side'`: it goes through
-   * the client's own session manager, which records the child at once, so the
-   * panel's conversation binding renders it exactly like the old ordinary fork
-   * did. The official `sidechat` service cuts from a running turn and numbers
-   * titles, but creates the child outside the manager — a retained child the
-   * manager has never heard of opens as a blank Session and the conversation
-   * view shows nothing (the turn runs on the Host while the panel stays
-   * empty), so that path is the fallback and follows its fork with a list
-   * refresh. A host too old for `origin` falls back to an ordinary fork.
+   * 1. The official `sidechat` Remote (DSH 0.3.x+ with the optional
+   *    `@deepseek-ai/dsh-client-ui-sidechat` plugin installed): it cuts at the
+   *    source's latest stored event, clears the inherited task state and
+   *    numbers the title. It creates the child outside the client session
+   *    manager, so the list is refreshed before `retain()` opens it.
+   * 2. `sessions.fork({ origin: 'side' })`, which DSH 0.3.x supports: the
+   *    manager records the side child itself.
+   * 3. An ordinary fork, for hosts that support neither (DSH 0.2.x and 0.4.0+
+   *    without the official sidechat plugin): the child is a normal Session
+   *    and does appear in the sidebar.
+   *
+   * 0.4.0 removed `origin` from `session.fork`; an extra field is ignored
+   * rather than rejected, so the origin step cannot detect support. That is
+   * why the sidechat service has to be tried first.
    * @param sourceSessionId - the conversation to fork from.
    * @param label - the localized title prefix.
    * @returns the child session id.
@@ -142,11 +146,9 @@ class ThreadStore {
   private async forkSide(sourceSessionId: string, label: string): Promise<string> {
     const sessions = this.sessions()
     if (sessions === undefined) throw new Error('sessions service unavailable')
-    try {
-      return await sessions.fork({ sessionId: sourceSessionId, origin: 'side' })
-    } catch (error) {
-      console.warn('[dsh-prompt-history] side-origin fork unavailable, trying the sidechat service:', error)
-    }
+    // The official client-ui-sidechat plugin mounts this Remote; do not mount
+    // a descriptor of our own, which would collide with it and fail the
+    // prompt-suggestion contribution mounted in the same call.
     const sidechat = rootContextOrNull()?.get('remote.sidechat') as SidechatLike | undefined
     if (typeof sidechat?.fork === 'function') {
       try {
@@ -164,8 +166,13 @@ class ThreadStore {
           return value.sessionId
         }
       } catch (error) {
-        console.warn('[dsh-prompt-history] sidechat.fork unavailable, falling back to an ordinary fork:', error)
+        console.warn('[dsh-prompt-history] sidechat.fork unavailable, falling back to a fork:', error)
       }
+    }
+    try {
+      return await sessions.fork({ sessionId: sourceSessionId, origin: 'side' })
+    } catch (error) {
+      console.warn('[dsh-prompt-history] side-origin fork unavailable, falling back to an ordinary fork:', error)
     }
     return sessions.fork({ sessionId: sourceSessionId })
   }

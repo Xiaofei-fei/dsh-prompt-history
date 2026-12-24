@@ -100,26 +100,6 @@ const CONTRIBUTION = {
       result: strictCodec('dsh-prompt-history#promptSuggest/suggest:result'),
     },
     {
-      // The official side-chat service (`ctx.sidechat`, `@Remote('fork')`) ships
-      // without a client face of its own. Mounting it here lets the side chat
-      // fork through it, so its threads are side conversations: attached to the
-      // source, never a new row in the session list.
-      id: 'dsh-prompt-history#sidechat/fork',
-      service: 'sidechat',
-      namespace: 'sidechat',
-      method: 'fork',
-      invocation: { kind: 'direct' },
-      parameters: [
-        {
-          name: 'request',
-          wire: 'request',
-          source: 'json',
-          codec: strictCodec('dsh-prompt-history#sidechat/fork:request'),
-        },
-      ],
-      result: strictCodec('dsh-prompt-history#sidechat/fork:result'),
-    },
-    {
       id: 'dsh-prompt-history#promptSuggest/enhance',
       service: 'promptSuggest',
       namespace: 'promptSuggest',
