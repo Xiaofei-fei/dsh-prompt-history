@@ -42,6 +42,13 @@ export interface PluginPrefs {
    */
   quoteYield: boolean
   /**
+   * Replace, instead of yield to, the official text-interaction menu: while our
+   * selection toolbar is on screen the host's `[data-text-interaction-surface]`
+   * is hidden, so one selection shows one toolbar — ours (复制 / 引用 / 侧聊追问).
+   * Takes precedence over {@link quoteYield}.
+   */
+  quoteReplace: boolean
+  /**
    * Prompt enhancement: the composer shows a ✨ button that rewrites the draft
    * into a structured prompt through the session model. Never applies by itself —
    * the rewrite lands in a compare panel with an explicit apply and an undo.
@@ -91,6 +98,7 @@ const DEFAULTS: PluginPrefs = {
   promptEnhance: true,
   quoteComment: false,
   quoteYield: true,
+  quoteReplace: false,
   contextSuggest: true,
   promptTemplates: true,
   sideChat: true,
@@ -155,6 +163,7 @@ function migrate(parsed: unknown): PluginPrefs {
     promptEnhance: bool(source.promptEnhance, DEFAULTS.promptEnhance),
     quoteComment,
     quoteYield: bool(source.quoteYield, DEFAULTS.quoteYield),
+    quoteReplace: bool(source.quoteReplace, DEFAULTS.quoteReplace),
     contextSuggest: bool(source.contextSuggest, DEFAULTS.contextSuggest),
     promptTemplates: bool(source.promptTemplates, DEFAULTS.promptTemplates),
     sideChat: storedVersion >= 3 ? bool(source.sideChat, sideChatDefault) : true,

@@ -4,6 +4,7 @@
  * Vanilla DOM (no React) so both can be driven from event handlers.
  */
 import { T } from './i18n.ts'
+import { getPrefs } from './prefs.ts'
 
 /** Copy the current document selection via execCommand, clipboard API fallback. */
 function copyDocumentSelection(): boolean {
@@ -44,6 +45,8 @@ export function flashCopied(rect?: DOMRect | null, text?: string): void {
 }
 
 const BAR_CLASS = 'dsh-ph-toolbar'
+/** Body flag while the bar is up: the replace mode hides the official menu with it. */
+const BAR_OPEN_CLASS = 'dsh-ph-toolbar-open'
 let bar: HTMLDivElement | null = null
 
 function ensureToolbarStyle(): void {
@@ -57,6 +60,9 @@ function ensureToolbarStyle(): void {
     `.${BAR_CLASS} button{border:0;border-radius:6px;padding:4px 12px;font-size:12px;line-height:1.4;cursor:pointer;`,
     'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);}',
     `.${BAR_CLASS} button:hover{background:var(--dsw-alias-bg-layer-3);}`,
+    // Replace mode (quoteReplace): the host's registry-driven action surface
+    // would otherwise sit on top of the same selection.
+    `body.${BAR_OPEN_CLASS} [data-text-interaction-surface]{display:none !important;}`,
   ].join('')
   document.head.appendChild(tag)
 }
@@ -67,6 +73,7 @@ export function hideSelectionToolbar(): void {
     bar.remove()
     bar = null
   }
+  document.body.classList.remove(BAR_OPEN_CLASS)
 }
 
 /**
@@ -122,6 +129,7 @@ export function showSelectionToolbar(rect: DOMRect, onQuote?: () => void, onSide
   el.style.left = `${x}px`
   el.style.top = `${y}px`
   document.body.appendChild(el)
+  document.body.classList.toggle(BAR_OPEN_CLASS, getPrefs().quoteReplace)
   bar = el
 }
 
