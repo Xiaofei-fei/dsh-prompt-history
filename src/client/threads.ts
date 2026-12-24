@@ -69,8 +69,16 @@ interface SessionReferenceLike {
 
 interface SessionsLike {
   create(opts?: { workspaceId?: string; cwd?: string }): Promise<string>
-  fork(opts: { sessionId: string }): Promise<string>
+  /** `origin: 'side'` records the child as a side conversation of the source. */
+  fork(opts: { sessionId: string; origin?: 'side' }): Promise<string>
   retain(target: string, options: { source: string }): SessionReferenceLike
+  /** Host-authoritative list refresh; a child created outside the manager lands in it. */
+  refresh(): Promise<void>
+}
+
+/** The official `sidechat` host face (`@Remote('fork')`), once mounted. */
+interface SidechatLike {
+  fork?(request: { sessionId: string; titlePrefix?: string }): Promise<unknown>
 }
 
 interface ChatTargetLike {
@@ -112,6 +120,54 @@ class ThreadStore {
   /** The lazy `uiConversation` service, or undefined before it is provided. */
   private conversation(): UiConversationLike | undefined {
     return rootContextOrNull()?.get('uiConversation') as UiConversationLike | undefined
+  }
+
+  /**
+   * Fork a side conversation of the source: hidden from the session list, its
+   * breadcrumb leading back to the source.
+   *
+   * The first choice is `sessions.fork` with `origin: 'side'`: it goes through
+   * the client's own session manager, which records the child at once, so the
+   * panel's conversation binding renders it exactly like the old ordinary fork
+   * did. The official `sidechat` service cuts from a running turn and numbers
+   * titles, but creates the child outside the manager — a retained child the
+   * manager has never heard of opens as a blank Session and the conversation
+   * view shows nothing (the turn runs on the Host while the panel stays
+   * empty), so that path is the fallback and follows its fork with a list
+   * refresh. A host too old for `origin` falls back to an ordinary fork.
+   * @param sourceSessionId - the conversation to fork from.
+   * @param label - the localized title prefix.
+   * @returns the child session id.
+   */
+  private async forkSide(sourceSessionId: string, label: string): Promise<string> {
+    const sessions = this.sessions()
+    if (sessions === undefined) throw new Error('sessions service unavailable')
+    try {
+      return await sessions.fork({ sessionId: sourceSessionId, origin: 'side' })
+    } catch (error) {
+      console.warn('[dsh-prompt-history] side-origin fork unavailable, trying the sidechat service:', error)
+    }
+    const sidechat = rootContextOrNull()?.get('remote.sidechat') as SidechatLike | undefined
+    if (typeof sidechat?.fork === 'function') {
+      try {
+        const raw = await sidechat.fork({ sessionId: sourceSessionId, titlePrefix: label }) as
+          | { readonly sessionId?: string }
+          | { readonly ok: true; readonly value: { readonly sessionId?: string } }
+          | { readonly ok: false }
+          | undefined
+        const value = raw !== undefined && typeof raw === 'object' && 'ok' in raw
+          ? (raw.ok ? raw.value : undefined)
+          : raw
+        if (typeof value?.sessionId === 'string') {
+          // Let the manager learn the child before retain() opens it.
+          try { await sessions.refresh() } catch { /* retain below still opens it */ }
+          return value.sessionId
+        }
+      } catch (error) {
+        console.warn('[dsh-prompt-history] sidechat.fork unavailable, falling back to an ordinary fork:', error)
+      }
+    }
+    return sessions.fork({ sessionId: sourceSessionId })
   }
 
   /** Current threads (stable array identity between changes). */
@@ -181,7 +237,7 @@ class ThreadStore {
     if (sessions === undefined) return null
     try {
       const sessionId = origin === 'fork' && sourceSessionId !== ''
-        ? await sessions.fork({ sessionId: sourceSessionId })
+        ? await this.forkSide(sourceSessionId, label)
         : await sessions.create({})
       const reference = sessions.retain(sessionId, { source: 'dsh-prompt-history.side-chat' })
       // Number here, not in the caller: two quick creations would both read the
