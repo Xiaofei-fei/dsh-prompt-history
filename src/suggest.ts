@@ -277,6 +277,7 @@ export class PromptSuggestService extends TypertRemoteService {
    * stream surfaces as the panel's retry hint instead of leaving half a rewrite
    * behind for Apply.
    * @param request - the draft to rewrite and optional route override.
+   * @param signal - carrier cancellation for this logical call.
    * @param signal - carrier cancellation for this logical stream.
    * @returns each accumulated rewrite, then the terminal text.
    */
@@ -342,9 +343,9 @@ export class PromptSuggestService extends TypertRemoteService {
    * @returns the rewritten prompt, or '' when unavailable.
    */
   @Remote('enhance')
-  async enhance(request: EnhanceRequest): Promise<EnhanceResult> {
+  async enhance(request: EnhanceRequest, signal?: AbortSignal): Promise<EnhanceResult> {
     let text = ''
-    for await (const frame of this.enhanceFrames(request)) text = frame.text
+    for await (const frame of this.enhanceFrames(request, signal)) text = frame.text
     return { text }
   }
 
@@ -365,7 +366,7 @@ export class PromptSuggestService extends TypertRemoteService {
   }
 
   @Remote('suggest')
-  async suggest(request: SuggestRequest): Promise<SuggestResult> {
+  async suggest(request: SuggestRequest, signal?: AbortSignal): Promise<SuggestResult> {
     const ctx = (this as unknown as { ctx: HostServices }).ctx
     const context = typeof request?.context === 'string' ? request.context.slice(-MAX_CONTEXT) : ''
     const draft = typeof request?.draft === 'string' ? request.draft.slice(-MAX_DRAFT) : ''
@@ -414,6 +415,7 @@ export class PromptSuggestService extends TypertRemoteService {
         maxTokens,
         temperature: 0.2,
         ...(effort === undefined ? {} : { reasoningEffort: effort }),
+        ...(signal === undefined ? {} : { signal }),
       })
       for await (const chunk of stream) {
         if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') out += chunk.text
