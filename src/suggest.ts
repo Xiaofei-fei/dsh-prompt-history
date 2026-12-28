@@ -277,8 +277,7 @@ export class PromptSuggestService extends TypertRemoteService {
    * stream surfaces as the panel's retry hint instead of leaving half a rewrite
    * behind for Apply.
    * @param request - the draft to rewrite and optional route override.
-   * @param signal - carrier cancellation for this logical call.
-   * @param signal - carrier cancellation for this logical stream.
+   * @param signal - carrier cancellation for this logical call (both faces).
    * @returns each accumulated rewrite, then the terminal text.
    */
   private async *enhanceFrames(request: EnhanceRequest, signal?: AbortSignal): AsyncGenerator<EnhanceResult> {
