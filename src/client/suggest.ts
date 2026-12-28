@@ -15,7 +15,7 @@ interface RemoteFace {
   $mount?: (contribution: unknown) => Promise<unknown>
   promptSuggest?: {
     suggest?: (request: SuggestRequest, signal?: AbortSignal) => Promise<unknown>
-    enhance?: (request: EnhanceRequest) => Promise<unknown>
+    enhance?: (request: EnhanceRequest, signal?: AbortSignal) => Promise<unknown>
     enhanceStream?: (request: EnhanceRequest) => AsyncIterable<unknown>
   }
 }
@@ -97,6 +97,7 @@ const CONTRIBUTION = {
           codec: strictCodec('dsh-prompt-history#promptSuggest/suggest:request'),
         },
       ],
+      cancellation: { parameter: 'signal' },
       result: strictCodec('dsh-prompt-history#promptSuggest/suggest:result'),
     },
     {
@@ -113,6 +114,7 @@ const CONTRIBUTION = {
           codec: strictCodec('dsh-prompt-history#promptSuggest/enhance:request'),
         },
       ],
+      cancellation: { parameter: 'signal' },
       result: strictCodec('dsh-prompt-history#promptSuggest/enhance:result'),
     },
     {
@@ -159,9 +161,10 @@ export interface SuggestBridge {
   /**
    * Rewrite a draft into a structured prompt.
    * @param draft - the composer draft.
+   * @param signal - optional caller cancellation forwarded to the host.
    * @returns the rewritten prompt, or '' when the rewrite failed/unavailable.
    */
-  enhance(draft: string): Promise<string>
+  enhance(draft: string, signal?: AbortSignal): Promise<string>
   /**
    * Rewrite a draft, yielding the accumulated text as it arrives.
    *
@@ -212,10 +215,10 @@ export function createBridge(ctx: unknown): SuggestBridge | null {
   const streamCall = api?.enhanceStream
   if (typeof call !== 'function' || api === undefined) return null
   return {
-    async enhance(draft: string): Promise<string> {
+    async enhance(draft: string, signal?: AbortSignal): Promise<string> {
       if (typeof enhanceCall !== 'function' || draft.trim() === '') return ''
       try {
-        const raw = await enhanceCall.call(api, { draft }) as
+        const raw = await enhanceCall.call(api, { draft }, signal) as
           | EnhanceResult
           | { readonly ok: true; readonly value: EnhanceResult }
           | { readonly ok: false }
@@ -250,14 +253,17 @@ export function createBridge(ctx: unknown): SuggestBridge | null {
     },
     async fetch(context: string, options: SuggestOptions = {}): Promise<string> {
       try {
-        // The carrier validates the argument count against the descriptor, so
-        // the business argument is the only one sent; cancellation is honoured
-        // by discarding the result (the caller checks its own signal).
+        // The descriptor declares `cancellation`, so the carrier accepts an
+        // optional caller AbortSignal after the business argument and merges it
+        // with its own page-lifetime token; the host receives it in the
+        // declared `signal` parameter and aborts its llm.stream with it. An
+        // aborted call rejects or returns '' — the caller also checks its own
+        // signal, so a cancelled answer is dropped either way.
         const draft = options.draft
         const request: SuggestRequest = draft === undefined || draft === ''
           ? { context }
           : { context, draft }
-        const raw = await call.call(api, request) as
+        const raw = await call.call(api, request, options.signal) as
           | SuggestResult
           | { readonly ok: true; readonly value: SuggestResult }
           | { readonly ok: false }
